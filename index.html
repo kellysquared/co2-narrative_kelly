@@ -165,9 +165,7 @@ let countries = [];   // country list for the dropdown
 const fmt = d3.format(",.0f");
 const fmt1 = d3.format(",.1f");
 
-/* =========================================================
-   SCENE DEFINITIONS — template metadata for visual consistency
-   ========================================================= */
+//scale definitions
 const SCENES = [
   {
     title: "1 · The world's emissions tripled in a single lifetime",
@@ -192,9 +190,7 @@ const SCENES = [
   },
 ];
 
-/* =========================================================
-   LOAD DATA, then boot
-   ========================================================= */
+//load the data
 d3.csv("data.csv", d => ({
   country: d.country,
   year: +d.year,
@@ -209,9 +205,7 @@ d3.csv("data.csv", d => ({
   update();
 });
 
-/* =========================================================
-   TRIGGERS — UI events that change parameters, then re-render
-   ========================================================= */
+
 d3.select("#next").on("click", () => { if (state.scene < 2) { state.scene++; update(); } });
 d3.select("#prev").on("click", () => { if (state.scene > 0) { state.scene--; update(); } });
 d3.selectAll(".meter .tick").on("click", function() {
@@ -222,9 +216,7 @@ d3.select(window).on("keydown", (e) => {
   if (e.key === "ArrowLeft"  && state.scene > 0) { state.scene--; update(); }
 });
 
-/* =========================================================
-   MASTER UPDATE — parameters -> scene
-   ========================================================= */
+//where to update erythong 
 function update() {
   const s = SCENES[state.scene];
   d3.select("#scene-title").text(s.title);
@@ -250,7 +242,7 @@ function baseSvg() {
     .attr("transform", `translate(${MARGIN.left},${MARGIN.top})`);
 }
 
-/* ---------- shared annotation template (d3-annotation) ---------- */
+
 function drawAnnotations(g, specs) {
   const makeAnnotations = d3.annotation()
     .type(d3.annotationLabel)
@@ -262,7 +254,6 @@ function drawAnnotations(g, specs) {
   g.append("g").attr("class", "annotation").call(makeAnnotations);
 }
 
-/* ---------- tooltip helpers ---------- */
 const tip = d3.select("#tooltip");
 function showTip(html, event) {
   tip.html(html).style("opacity", 1)
@@ -271,9 +262,7 @@ function showTip(html, event) {
 }
 function hideTip() { tip.style("opacity", 0); }
 
-/* =========================================================
-   SCENE 1 — World line chart
-   ========================================================= */
+//scene 1 
 function renderSceneWorld() {
   const g = baseSvg();
   const x = d3.scaleLinear().domain([1950, LATEST]).range([0, innerW]);
@@ -306,9 +295,7 @@ function renderSceneWorld() {
   ]);
 }
 
-/* =========================================================
-   SCENE 2 — Top-10 bar chart, 2024
-   ========================================================= */
+//scenee 2 
 function renderSceneTop10() {
   const g = baseSvg();
   const top = rows.filter(d => d.year === LATEST && d.country !== "World" && d.co2 != null)
@@ -347,9 +334,7 @@ function renderSceneTop10() {
   ]);
 }
 
-/* =========================================================
-   SCENE 3 — Explorer (drill-down at the end of the slideshow)
-   ========================================================= */
+//scene 3 
 function renderSceneExplore() {
   const controls = d3.select("#controls");
 
@@ -397,7 +382,6 @@ function renderSceneExplore() {
     })
     .on("mouseleave", () => { hideTip(); focus.style("opacity", 0); });
 
-  /* annotation auto-updates with the parameters: mark the peak year */
   const peak = series.reduce((a, b) => (b[state.metric] > a[state.metric] ? b : a), series[0]);
   if (peak) {
     g.append("circle").attr("cx", x(peak.year)).attr("cy", y(peak[state.metric]))
@@ -412,7 +396,6 @@ function renderSceneExplore() {
   }
 }
 
-/* ---------- shared axes template ---------- */
 function axes(g, x, y, yLabel) {
   g.append("g").attr("class", "axis")
     .attr("transform", `translate(0,${innerH})`)
