@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>The Carbon Ledger — A Narrative Visualization</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3-annotation/2.5.1/d3-annotation.min.js"></script>
+<style>
+  :root {
+    --paper: #F2F4F3;
+    --ink: #16181D;
+    --haze: #5B6B7A;
+    --grid: #D8DDDB;
+    --emission: #B33A3A;   /* total CO2 */
+    --capita: #3E5C76;     /* per-capita CO2 */
+    --card: #FFFFFF;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: 'IBM Plex Sans', sans-serif;
+    line-height: 1.5;
+  }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 32px 20px 64px; }
+
+  header .eyebrow {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--haze); margin-bottom: 8px;
+  }
+  header h1 { font-size: 34px; font-weight: 700; letter-spacing: -0.01em; }
+  header .subtitle { color: var(--haze); margin-top: 6px; max-width: 640px; }
+
+  /* Scene progress meter — the signature element, styled like an instrument gauge */
+  .meter {
+    display: flex; align-items: center; gap: 12px;
+    margin: 28px 0 16px;
+    font-family: 'IBM Plex Mono', monospace; font-size: 12px;
+  }
+  .meter .tick {
+    flex: 1; height: 4px; background: var(--grid); border-radius: 2px;
+    position: relative; cursor: pointer; transition: background 0.25s;
+  }
+  .meter .tick.active { background: var(--emission); }
+  .meter .tick.done { background: var(--ink); }
+  .meter .readout { color: var(--haze); white-space: nowrap; }
+
+  .scene-card {
+    background: var(--card); border: 1px solid var(--grid); border-radius: 6px;
+    padding: 24px 24px 16px;
+  }
+  .scene-title { font-size: 21px; font-weight: 600; }
+  .scene-desc { color: var(--haze); font-size: 14.5px; margin: 6px 0 4px; max-width: 720px; }
+  .hint {
+    font-family: 'IBM Plex Mono', monospace; font-size: 12px; color: var(--emission);
+    margin-bottom: 8px;
+  }
+
+  #controls { display: flex; gap: 12px; align-items: center; margin: 10px 0 4px; flex-wrap: wrap; }
+  #controls label { font-size: 13px; color: var(--haze); }
+  select, .toggle button {
+    font-family: 'IBM Plex Sans', sans-serif; font-size: 13.5px;
+    padding: 6px 10px; border: 1px solid var(--grid); border-radius: 4px;
+    background: var(--card); color: var(--ink); cursor: pointer;
+  }
+  .toggle { display: inline-flex; border-radius: 4px; overflow: hidden; }
+  .toggle button { border-radius: 0; border-right: none; }
+  .toggle button:last-child { border-right: 1px solid var(--grid); }
+  .toggle button.on { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+
+  #chart { width: 100%; }
+  svg text { font-family: 'IBM Plex Sans', sans-serif; }
+  .axis text { font-family: 'IBM Plex Mono', monospace; font-size: 11px; fill: var(--haze); }
+  .axis path, .axis line { stroke: var(--grid); }
+  .axis-label { font-size: 12px; fill: var(--haze); }
+
+  .annotation-note-title { font-weight: 600; font-size: 12.5px; fill: var(--ink); }
+  .annotation-note-label { font-size: 12px; fill: var(--haze); }
+  .annotation path, .annotation line { stroke: var(--ink); }
+  .annotation .connector { stroke-dasharray: 2 2; }
+
+  .nav { display: flex; justify-content: space-between; margin-top: 20px; }
+  .nav button {
+    font-family: 'IBM Plex Sans', sans-serif; font-size: 14px; font-weight: 500;
+    padding: 10px 18px; border-radius: 4px; cursor: pointer;
+    border: 1px solid var(--ink); background: var(--card); color: var(--ink);
+    transition: background 0.15s;
+  }
+  .nav button.primary { background: var(--ink); color: var(--paper); }
+  .nav button:disabled { opacity: 0.3; cursor: default; }
+  .nav button:not(:disabled):hover { background: var(--emission); color: var(--paper); border-color: var(--emission); }
+
+  #tooltip {
+    position: absolute; pointer-events: none; opacity: 0;
+    background: var(--ink); color: var(--paper);
+    font-family: 'IBM Plex Mono', monospace; font-size: 12px;
+    padding: 8px 10px; border-radius: 4px; max-width: 240px;
+    transition: opacity 0.12s;
+  }
+  footer { margin-top: 24px; font-size: 12px; color: var(--haze); }
+  footer a { color: var(--haze); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="eyebrow">Narrative visualization · CS 416</div>
+    <h1>The Carbon Ledger</h1>
+    <p class="subtitle">Seventy-five years of CO₂ emissions: how the world's output tripled,
+      who is responsible today, and why "total" and "per person" tell two different stories.</p>
+  </header>
+
+  <div class="meter" id="meter">
+    <span class="readout" id="meter-readout">SCENE 1 / 3</span>
+    <div class="tick" data-scene="0"></div>
+    <div class="tick" data-scene="1"></div>
+    <div class="tick" data-scene="2"></div>
+  </div>
+
+  <div class="scene-card">
+    <div class="scene-title" id="scene-title"></div>
+    <p class="scene-desc" id="scene-desc"></p>
+    <div class="hint" id="scene-hint"></div>
+    <div id="controls"></div>
+    <div id="chart"></div>
+  </div>
+
+  <div class="nav">
+    <button id="prev">&larr; Back</button>
+    <button id="next" class="primary">Next &rarr;</button>
+  </div>
+
+  <footer>
+    Data: <a href="https://www.kaggle.com/datasets" target="_blank" rel="noopener">CO₂ and Greenhouse Gas Emissions (Kaggle / Our World in Data)</a>,
+    1950–2024, million tonnes. Built with D3.js and d3-annotation.
+  </footer>
+</div>
+<div id="tooltip"></div>
+
+<script>
+/* =========================================================
+   PARAMETERS — the state variables of the narrative visualization
+   ========================================================= */
+const state = {
+  scene: 0,                 // which scene is shown (0, 1, 2)
+  metric: "co2",            // scene 3: "co2" | "co2_per_capita"
+  country: "United States", // scene 3: selected country
+};
+
+const LATEST = 2024;
+const MARGIN = { top: 24, right: 96, bottom: 44, left: 64 };
+const W = 900, H = 480;
+const innerW = W - MARGIN.left - MARGIN.right;
+const innerH = H - MARGIN.top - MARGIN.bottom;
+
+let rows = [];        // full dataset
+let world = [];       // World series
+let byCountry;        // Map country -> rows
+let countries = [];   // country list for the dropdown
+
+const fmt = d3.format(",.0f");
+const fmt1 = d3.format(",.1f");
+
+/* =========================================================
+   SCENE DEFINITIONS — template metadata for visual consistency
+   ========================================================= */
+const SCENES = [
+  {
+    title: "1 · The world's emissions tripled in a single lifetime",
+    desc: "Global CO₂ emissions from fossil fuels and industry, 1950–2024, in million tonnes per year. " +
+          "The curve bends upward twice — once in the postwar boom, and again after 2000.",
+    hint: "Use Next to continue the story.",
+    render: renderSceneWorld,
+  },
+  {
+    title: "2 · Ten countries account for most of it",
+    desc: "The ten largest emitters in 2024. China now emits more than the next three countries combined — " +
+          "but scale isn't the whole story.",
+    hint: "Hover a bar for details, then continue.",
+    render: renderSceneTop10,
+  },
+  {
+    title: "3 · Explore: total vs. per-person emissions",
+    desc: "Totals reward big populations; per-capita numbers reveal lifestyle and energy mix. " +
+          "Pick any country and switch metrics to see how the two stories diverge.",
+    hint: "Free exploration — choose a country, toggle the metric, hover the line.",
+    render: renderSceneExplore,
+  },
+];
+
+/* =========================================================
+   LOAD DATA, then boot
+   ========================================================= */
+d3.csv("data.csv", d => ({
+  country: d.country,
+  year: +d.year,
+  population: +d.population || null,
+  co2: d.co2 === "" ? null : +d.co2,
+  co2_per_capita: d.co2_per_capita === "" ? null : +d.co2_per_capita,
+})).then(data => {
+  rows = data;
+  world = rows.filter(d => d.country === "World" && d.co2 != null);
+  byCountry = d3.group(rows.filter(d => d.country !== "World"), d => d.country);
+  countries = Array.from(byCountry.keys()).sort();
+  update();
+});
+
+/* =========================================================
+   TRIGGERS — UI events that change parameters, then re-render
+   ========================================================= */
+d3.select("#next").on("click", () => { if (state.scene < 2) { state.scene++; update(); } });
+d3.select("#prev").on("click", () => { if (state.scene > 0) { state.scene--; update(); } });
+d3.selectAll(".meter .tick").on("click", function() {
+  state.scene = +this.dataset.scene; update();
+});
+d3.select(window).on("keydown", (e) => {
+  if (e.key === "ArrowRight" && state.scene < 2) { state.scene++; update(); }
+  if (e.key === "ArrowLeft"  && state.scene > 0) { state.scene--; update(); }
+});
+
+/* =========================================================
+   MASTER UPDATE — parameters -> scene
+   ========================================================= */
+function update() {
+  const s = SCENES[state.scene];
+  d3.select("#scene-title").text(s.title);
+  d3.select("#scene-desc").text(s.desc);
+  d3.select("#scene-hint").text(s.hint);
+  d3.select("#meter-readout").text(`SCENE ${state.scene + 1} / 3`);
+  d3.selectAll(".meter .tick")
+    .classed("active", (d, i, n) => +n[i].dataset.scene === state.scene)
+    .classed("done",   (d, i, n) => +n[i].dataset.scene <  state.scene);
+  d3.select("#prev").property("disabled", state.scene === 0);
+  d3.select("#next").property("disabled", state.scene === 2);
+
+  d3.select("#controls").html("");
+  d3.select("#chart").html("");
+  hideTip();
+  s.render();
+}
+
+function baseSvg() {
+  return d3.select("#chart").append("svg")
+    .attr("viewBox", `0 0 ${W} ${H}`)
+    .append("g")
+    .attr("transform", `translate(${MARGIN.left},${MARGIN.top})`);
+}
+
+/* ---------- shared annotation template (d3-annotation) ---------- */
+function drawAnnotations(g, specs) {
+  const makeAnnotations = d3.annotation()
+    .type(d3.annotationLabel)
+    .annotations(specs.map(a => ({
+      note: { title: a.title, label: a.label, wrap: 170, padding: 4 },
+      x: a.x, y: a.y, dx: a.dx, dy: a.dy,
+      connector: { type: "elbow" },
+    })));
+  g.append("g").attr("class", "annotation").call(makeAnnotations);
+}
+
+/* ---------- tooltip helpers ---------- */
+const tip = d3.select("#tooltip");
+function showTip(html, event) {
+  tip.html(html).style("opacity", 1)
+     .style("left", (event.pageX + 14) + "px")
+     .style("top",  (event.pageY - 10) + "px");
+}
+function hideTip() { tip.style("opacity", 0); }
+
+/* =========================================================
+   SCENE 1 — World line chart
+   ========================================================= */
+function renderSceneWorld() {
+  const g = baseSvg();
+  const x = d3.scaleLinear().domain([1950, LATEST]).range([0, innerW]);
+  const y = d3.scaleLinear().domain([0, d3.max(world, d => d.co2)]).nice().range([innerH, 0]);
+
+  axes(g, x, y, "Million tonnes CO₂ / year");
+
+  g.append("path").datum(world)
+    .attr("fill", "none").attr("stroke", "var(--emission)").attr("stroke-width", 2.5)
+    .attr("d", d3.line().x(d => x(d.year)).y(d => y(d.co2)));
+
+  const y1950 = world.find(d => d.year === 1950);
+  const y2000 = world.find(d => d.year === 2000);
+  const yEnd  = world.find(d => d.year === LATEST);
+
+  [y1950, y2000, yEnd].forEach(d => g.append("circle")
+    .attr("cx", x(d.year)).attr("cy", y(d.co2)).attr("r", 4)
+    .attr("fill", "var(--emission)"));
+
+  drawAnnotations(g, [
+    { x: x(1950), y: y(y1950.co2), dx: 30, dy: -60,
+      title: "1950 — " + fmt(y1950.co2) + " Mt",
+      label: "The postwar baseline." },
+    { x: x(2000), y: y(y2000.co2), dx: -60, dy: -70,
+      title: "2000 — " + fmt(y2000.co2) + " Mt",
+      label: "The curve bends again as China industrializes." },
+    { x: x(LATEST), y: y(yEnd.co2), dx: -70, dy: 40,
+      title: LATEST + " — " + fmt(yEnd.co2) + " Mt",
+      label: "Roughly " + (yEnd.co2 / y1950.co2).toFixed(1) + "× the 1950 level." },
+  ]);
+}
+
+/* =========================================================
+   SCENE 2 — Top-10 bar chart, 2024
+   ========================================================= */
+function renderSceneTop10() {
+  const g = baseSvg();
+  const top = rows.filter(d => d.year === LATEST && d.country !== "World" && d.co2 != null)
+                  .sort((a, b) => d3.descending(a.co2, b.co2)).slice(0, 10);
+
+  const y = d3.scaleBand().domain(top.map(d => d.country)).range([0, innerH]).padding(0.22);
+  const x = d3.scaleLinear().domain([0, d3.max(top, d => d.co2)]).nice().range([0, innerW]);
+
+  g.append("g").attr("class", "axis")
+    .attr("transform", `translate(0,${innerH})`)
+    .call(d3.axisBottom(x).ticks(6).tickFormat(d3.format("~s")));
+  g.append("g").attr("class", "axis").call(d3.axisLeft(y).tickSize(0));
+  g.append("text").attr("class", "axis-label")
+    .attr("x", innerW / 2).attr("y", innerH + 38).attr("text-anchor", "middle")
+    .text("Million tonnes CO₂ in " + LATEST);
+
+  g.selectAll("rect.bar").data(top).join("rect")
+    .attr("class", "bar")
+    .attr("y", d => y(d.country)).attr("height", y.bandwidth())
+    .attr("x", 0).attr("width", d => x(d.co2))
+    .attr("fill", d => d.country === "China" ? "var(--emission)" : "var(--haze)")
+    .on("mousemove", (event, d) => showTip(
+        `<b>${d.country}</b><br>${fmt(d.co2)} Mt total<br>${fmt1(d.co2_per_capita)} t per person`, event))
+    .on("mouseleave", hideTip);
+
+  const china = top.find(d => d.country === "China");
+  const us = top.find(d => d.country === "United States");
+  drawAnnotations(g, [
+    { x: x(china.co2), y: y("China") + y.bandwidth() / 2, dx: -110, dy: 46,
+      title: "China: " + fmt(china.co2) + " Mt",
+      label: "More than the next three countries combined." },
+    { x: x(us.co2), y: y("United States") + y.bandwidth() / 2, dx: 90, dy: 30,
+      title: "US: " + fmt1(us.co2_per_capita) + " t / person",
+      label: "Per capita, the US emits ~" + (us.co2_per_capita / china.co2_per_capita).toFixed(1) +
+             "× China. Scene 3 explores this." },
+  ]);
+}
+
+/* =========================================================
+   SCENE 3 — Explorer (drill-down at the end of the slideshow)
+   ========================================================= */
+function renderSceneExplore() {
+  const controls = d3.select("#controls");
+
+  controls.append("label").text("Country:");
+  controls.append("select")
+    .on("change", function() { state.country = this.value; update(); })
+    .selectAll("option").data(countries).join("option")
+      .attr("value", d => d).text(d => d)
+      .property("selected", d => d === state.country);
+
+  controls.append("label").text("Metric:");
+  const toggle = controls.append("div").attr("class", "toggle");
+  [["co2", "Total (Mt)"], ["co2_per_capita", "Per capita (t)"]].forEach(([key, lab]) => {
+    toggle.append("button").text(lab)
+      .classed("on", state.metric === key)
+      .on("click", () => { state.metric = key; update(); });
+  });
+
+  const series = (byCountry.get(state.country) || [])
+    .filter(d => d[state.metric] != null).sort((a, b) => a.year - b.year);
+
+  const g = baseSvg();
+  const x = d3.scaleLinear().domain(d3.extent(series, d => d.year)).range([0, innerW]);
+  const y = d3.scaleLinear().domain([0, d3.max(series, d => d[state.metric])]).nice().range([innerH, 0]);
+  const color = state.metric === "co2" ? "var(--emission)" : "var(--capita)";
+  const unit = state.metric === "co2" ? "Mt CO₂ / year" : "t CO₂ per person / year";
+
+  axes(g, x, y, unit);
+
+  g.append("path").datum(series)
+    .attr("fill", "none").attr("stroke", color).attr("stroke-width", 2.5)
+    .attr("d", d3.line().x(d => x(d.year)).y(d => y(d[state.metric])));
+
+  /* invisible hover overlay for tooltip */
+  const bisect = d3.bisector(d => d.year).center;
+  const focus = g.append("circle").attr("r", 4).attr("fill", color).style("opacity", 0);
+  g.append("rect").attr("width", innerW).attr("height", innerH).attr("fill", "transparent")
+    .on("mousemove", (event) => {
+      const yr = x.invert(d3.pointer(event)[0]);
+      const d = series[bisect(series, yr)];
+      if (!d) return;
+      focus.style("opacity", 1).attr("cx", x(d.year)).attr("cy", y(d[state.metric]));
+      showTip(`<b>${state.country} · ${d.year}</b><br>` +
+              (state.metric === "co2" ? fmt(d.co2) + " Mt total" : fmt1(d.co2_per_capita) + " t / person"), event);
+    })
+    .on("mouseleave", () => { hideTip(); focus.style("opacity", 0); });
+
+  /* annotation auto-updates with the parameters: mark the peak year */
+  const peak = series.reduce((a, b) => (b[state.metric] > a[state.metric] ? b : a), series[0]);
+  if (peak) {
+    g.append("circle").attr("cx", x(peak.year)).attr("cy", y(peak[state.metric]))
+      .attr("r", 4).attr("fill", color);
+    drawAnnotations(g, [{
+      x: x(peak.year), y: y(peak[state.metric]),
+      dx: peak.year > 2000 ? -90 : 60, dy: 40,
+      title: "Peak: " + peak.year,
+      label: (state.metric === "co2" ? fmt(peak[state.metric]) + " Mt" : fmt1(peak[state.metric]) + " t / person") +
+             " — the highest value on record for " + state.country + ".",
+    }]);
+  }
+}
+
+/* ---------- shared axes template ---------- */
+function axes(g, x, y, yLabel) {
+  g.append("g").attr("class", "axis")
+    .attr("transform", `translate(0,${innerH})`)
+    .call(d3.axisBottom(x).ticks(8).tickFormat(d3.format("d")));
+  g.append("g").attr("class", "axis")
+    .call(d3.axisLeft(y).ticks(6).tickFormat(d3.format("~s")));
+  g.append("text").attr("class", "axis-label")
+    .attr("transform", "rotate(-90)")
+    .attr("x", -innerH / 2).attr("y", -46).attr("text-anchor", "middle")
+    .text(yLabel);
+}
+</script>
+</body>
+</html>
